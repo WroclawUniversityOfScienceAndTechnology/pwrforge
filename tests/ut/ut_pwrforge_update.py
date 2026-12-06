@@ -4,11 +4,12 @@ from pathlib import Path
 from typing import List, Set
 
 import pytest
+import toml
 from pytest_subprocess import FakeProcess
 
 from pwrforge.commands.docker import get_docker_compose_command
 from pwrforge.commands.new import pwrforge_new
-from pwrforge.commands.update import pwrforge_update
+from pwrforge.commands.update import copy_file_if_not_exists, pwrforge_update
 from pwrforge.config import pwrforgeTarget
 from pwrforge.global_values import PWRFORGE_DEFAULT_CONFIG_FILE
 from pwrforge.utils.conan_utils import DEFAULT_PROFILES
@@ -16,6 +17,60 @@ from pwrforge.utils.docker_utils import get_docker_project_name
 from tests.ut.utils import get_all_files_recursively
 
 TEST_PROJECT_NAME = "test_project"
+
+
+@pytest.mark.parametrize("existing_project", [False, True])
+def test_copy_templates_keeps_only_current_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_project: bool
+) -> None:
+    package_path = tmp_path / "package"
+    templates = package_path / "templates" / ".devcontainer"
+    templates.mkdir(parents=True)
+    for version in ["0.0.10", "0.1.0", "0.1.1", "0.1.2"]:
+        (templates / f"pwrforge-{version}-py3-none-any.whl").write_text(version, encoding="utf-8")
+    (templates / "requirements.txt").write_text("template dependencies", encoding="utf-8")
+
+    project_path = tmp_path / "project"
+    docker_path = project_path / ".devcontainer"
+    if existing_project:
+        docker_path.mkdir(parents=True)
+        for version in ["0.0.9", "0.1.0", "0.1.1"]:
+            (docker_path / f"pwrforge-{version}-py3-none-any.whl").write_text("old contents", encoding="utf-8")
+        (docker_path / "other-1.0-py3-none-any.whl").write_text("user wheel", encoding="utf-8")
+        (docker_path / "requirements.txt").write_text("user dependencies", encoding="utf-8")
+
+    monkeypatch.setattr("pwrforge.commands.update.PWRFORGE_PKG_PATH", package_path)
+    monkeypatch.setattr("pwrforge.commands.update.__version__", "0.1.1")
+
+    for _ in range(2):
+        copy_file_if_not_exists(project_path)
+
+        assert sorted(path.name for path in docker_path.glob("pwrforge-*.whl")) == ["pwrforge-0.1.1-py3-none-any.whl"]
+        assert (docker_path / "pwrforge-0.1.1-py3-none-any.whl").read_text(encoding="utf-8") == "0.1.1"
+        expected_requirements = "user dependencies" if existing_project else "template dependencies"
+        assert (docker_path / "requirements.txt").read_text(encoding="utf-8") == expected_requirements
+        if existing_project:
+            assert (docker_path / "other-1.0-py3-none-any.whl").read_text(encoding="utf-8") == "user wheel"
+
+
+def test_copy_templates_with_older_installed_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package_path = tmp_path / "package"
+    templates = package_path / "templates" / ".devcontainer"
+    templates.mkdir(parents=True)
+    for version, mtime in [("0.0.9", 1), ("0.0.10", 2)]:
+        wheel = templates / f"pwrforge-{version}-py3-none-any.whl"
+        wheel.write_text(version, encoding="utf-8")
+        os.utime(wheel, (mtime, mtime))
+
+    monkeypatch.setattr("pwrforge.commands.update.PWRFORGE_PKG_PATH", package_path)
+    monkeypatch.setattr("pwrforge.commands.update.__version__", "0.0.2")
+    project_path = tmp_path / "project"
+
+    copy_file_if_not_exists(project_path)
+
+    assert sorted(path.name for path in (project_path / ".devcontainer").glob("*.whl")) == [
+        "pwrforge-0.0.10-py3-none-any.whl"
+    ]
 
 
 def get_expected_files(target: List[pwrforgeTarget]) -> Set[str]:
@@ -68,7 +123,7 @@ def get_expected_files(target: List[pwrforgeTarget]) -> Set[str]:
         )
 
     if pwrforgeTarget.esp32 in target:
-        project_files.update({"version.txt", "partitions.csv"})
+        project_files.update({"version.txt", "partitions.csv", "sdkconfig.defaults"})
 
     if pwrforgeTarget.stm32 in target:
         project_files.update(
@@ -144,6 +199,32 @@ def test_update_multitarget_project_content(tmp_path: Path) -> None:
     all_files = get_all_files_recursively()
     expected_files = get_expected_files(targets)
     assert_files_match(all_files, expected_files)
+
+
+def test_update_esp32_applies_chip_and_partition_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    pwrforge_new(TEST_PROJECT_NAME, None, None, [pwrforgeTarget.esp32], False, False, ["esp32c3"])
+    project_path = tmp_path / TEST_PROJECT_NAME
+    config_path = project_path / PWRFORGE_DEFAULT_CONFIG_FILE
+
+    pwrforge_update(config_path)
+
+    assert 'CONFIG_IDF_TARGET="esp32c3"' in (project_path / "sdkconfig.defaults").read_text(encoding="utf-8")
+    (project_path / "sdkconfig").write_text('CONFIG_IDF_TARGET="esp32c3"\n', encoding="utf-8")
+    config = toml.load(config_path)
+    config["esp32"]["chip"] = "esp32s3"
+    config["esp32"]["partitions"] = ["factory,app,factory,0x10000,1M,"]
+    config_path.write_text(toml.dumps(config), encoding="utf-8")
+
+    pwrforge_update(config_path)
+
+    for filename in ["sdkconfig", "sdkconfig.defaults"]:
+        content = (project_path / filename).read_text(encoding="utf-8")
+        assert 'CONFIG_IDF_TARGET="esp32s3"' in content
+        assert "CONFIG_PARTITION_TABLE_CUSTOM=y" in content
+    assert (project_path / "sdkconfig.old").read_text(encoding="utf-8") == 'CONFIG_IDF_TARGET="esp32c3"\n'
+    assert "factory,app,factory,0x10000,1M," in (project_path / "partitions.csv").read_text(encoding="utf-8")
+    assert "toolchain-esp32s3.cmake" in (project_path / "config/conan/profiles/esp32_Debug").read_text(encoding="utf-8")
 
 
 def test_update_project_with_docker(tmp_path: Path, fp: FakeProcess) -> None:
