@@ -46,7 +46,7 @@ def configure_esp32_project(config: Config) -> None:
         "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions.csv"',
         "CONFIG_PARTITION_TABLE_FILENAME": '"partitions.csv"',
     }
-    _update_sdkconfig(project_path / "sdkconfig.defaults", settings)
+    _update_sdkconfig(project_path / "sdkconfig.defaults", settings, default_flash_size=True)
     # Defaults alone do not override an existing sdkconfig's partition selection.
     if sdkconfig.is_file() or target_changed:
         _update_sdkconfig(sdkconfig, settings)
@@ -60,13 +60,16 @@ def configure_esp32_project(config: Config) -> None:
     )
 
 
-def _update_sdkconfig(path: Path, settings: Dict[str, str]) -> None:
+def _update_sdkconfig(path: Path, settings: Dict[str, str], default_flash_size: bool = False) -> None:
     original = path.read_text(encoding="utf-8") if path.is_file() else ""
     lines = []
     for line in original.splitlines():
         option = re.match(r"(?:#\s*)?(CONFIG_\w+)(?:=|\s+is not set)", line)
         if option is None or option.group(1) not in settings:
             lines.append(line)
+    # The shipped OTA partition map exceeds ESP-IDF's 2 MB flash default.
+    if default_flash_size and not re.search(r"^CONFIG_ESPTOOLPY_FLASHSIZE(?:_\d+MB)?=", original, re.MULTILINE):
+        lines.append("CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y")
     lines.extend(f"# {key} is not set" if value == "n" else f"{key}={value}" for key, value in settings.items())
     content = "\n".join(lines) + "\n"
     if content != original:

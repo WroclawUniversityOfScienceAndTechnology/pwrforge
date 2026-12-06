@@ -52,6 +52,8 @@ in ``sdkconfig.defaults`` to retain it across chip changes.
 
 The **[esp32].partitions** list generates ``partitions.csv``. Both ``sdkconfig.defaults`` and an existing
 ``sdkconfig`` select this custom table automatically, so menuconfig defaults to the memory map in the TOML file.
+Flash size defaults to 4 MB to fit the supplied partition map. Explicit flash size settings in
+``sdkconfig.defaults`` or ``sdkconfig`` are preserved.
 Project creation and updates do not require ESP-IDF to be installed; ESP-IDF completes configuration
 when the project is next built or menuconfig is opened.
 

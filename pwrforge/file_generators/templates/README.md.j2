@@ -115,6 +115,7 @@ When changing chips, the previous `sdkconfig` is saved as `sdkconfig.old` and ob
 
 The custom partition table is selected automatically from `[esp32].partitions` via the generated `partitions.csv`
 and `sdkconfig.defaults`. Existing `sdkconfig` files are updated to use this table too.
+The flash size defaults to 4 MB to fit the supplied partition map; explicit flash size settings are preserved.
 Other menuconfig settings are preserved when the chip is unchanged. Put reusable settings in `sdkconfig.defaults`
 to retain them when switching chips.
 

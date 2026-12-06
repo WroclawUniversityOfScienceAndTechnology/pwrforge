@@ -13,6 +13,44 @@ from tests.ut.ut_pwrforge_gen import mock_prepare_config_esp32  # noqa: F401
 from tests.ut.utils import get_test_project_config
 
 
+@pytest.mark.parametrize("existing_defaults", [False, True])
+def test_configure_esp32_defaults_flash_size_to_fit_shipped_partitions(tmp_path: Path, existing_defaults: bool) -> None:
+    config = get_test_project_config("esp32")
+    config.project_root = tmp_path
+    defaults_path = tmp_path / "sdkconfig.defaults"
+    if existing_defaults:
+        defaults_path.write_text("CONFIG_FREERTOS_HZ=1000\n", encoding="utf-8")
+
+    configure_esp32_project(config)
+
+    defaults = defaults_path.read_text(encoding="utf-8")
+    assert "CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y" in defaults
+    if existing_defaults:
+        assert "CONFIG_FREERTOS_HZ=1000" in defaults
+    mtime = defaults_path.stat().st_mtime_ns
+    configure_esp32_project(config)
+    assert defaults_path.stat().st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("flash_size", ["2MB", "8MB", "16MB"])
+def test_configure_esp32_preserves_explicit_flash_size(tmp_path: Path, flash_size: str) -> None:
+    config = get_test_project_config("esp32")
+    config.project_root = tmp_path
+    for filename in ["sdkconfig", "sdkconfig.defaults"]:
+        (tmp_path / filename).write_text(
+            f'CONFIG_ESPTOOLPY_FLASHSIZE_{flash_size}=y\nCONFIG_ESPTOOLPY_FLASHSIZE="{flash_size}"\n',
+            encoding="utf-8",
+        )
+
+    configure_esp32_project(config)
+
+    for filename in ["sdkconfig", "sdkconfig.defaults"]:
+        content = (tmp_path / filename).read_text(encoding="utf-8")
+        assert f"CONFIG_ESPTOOLPY_FLASHSIZE_{flash_size}=y" in content
+        assert f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash_size}"' in content
+        assert "CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y" not in content
+
+
 @pytest.mark.parametrize("chip", ["esp32", "esp32s3", "esp32c3"])
 def test_configure_esp32_project_selects_chip_and_toml_partitions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chip: str
