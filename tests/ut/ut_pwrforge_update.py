@@ -8,7 +8,7 @@ from pytest_subprocess import FakeProcess
 
 from pwrforge.commands.docker import get_docker_compose_command
 from pwrforge.commands.new import pwrforge_new
-from pwrforge.commands.update import pwrforge_update
+from pwrforge.commands.update import copy_file_if_not_exists, pwrforge_update
 from pwrforge.config import pwrforgeTarget
 from pwrforge.global_values import PWRFORGE_DEFAULT_CONFIG_FILE
 from pwrforge.utils.conan_utils import DEFAULT_PROFILES
@@ -16,6 +16,60 @@ from pwrforge.utils.docker_utils import get_docker_project_name
 from tests.ut.utils import get_all_files_recursively
 
 TEST_PROJECT_NAME = "test_project"
+
+
+@pytest.mark.parametrize("existing_project", [False, True])
+def test_copy_templates_keeps_only_current_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_project: bool
+) -> None:
+    package_path = tmp_path / "package"
+    templates = package_path / "templates" / ".devcontainer"
+    templates.mkdir(parents=True)
+    for version in ["0.0.10", "0.1.0", "0.1.1", "0.1.2"]:
+        (templates / f"pwrforge-{version}-py3-none-any.whl").write_text(version, encoding="utf-8")
+    (templates / "requirements.txt").write_text("template dependencies", encoding="utf-8")
+
+    project_path = tmp_path / "project"
+    docker_path = project_path / ".devcontainer"
+    if existing_project:
+        docker_path.mkdir(parents=True)
+        for version in ["0.0.9", "0.1.0", "0.1.1"]:
+            (docker_path / f"pwrforge-{version}-py3-none-any.whl").write_text("old contents", encoding="utf-8")
+        (docker_path / "other-1.0-py3-none-any.whl").write_text("user wheel", encoding="utf-8")
+        (docker_path / "requirements.txt").write_text("user dependencies", encoding="utf-8")
+
+    monkeypatch.setattr("pwrforge.commands.update.PWRFORGE_PKG_PATH", package_path)
+    monkeypatch.setattr("pwrforge.commands.update.__version__", "0.1.1")
+
+    for _ in range(2):
+        copy_file_if_not_exists(project_path)
+
+        assert sorted(path.name for path in docker_path.glob("pwrforge-*.whl")) == ["pwrforge-0.1.1-py3-none-any.whl"]
+        assert (docker_path / "pwrforge-0.1.1-py3-none-any.whl").read_text(encoding="utf-8") == "0.1.1"
+        expected_requirements = "user dependencies" if existing_project else "template dependencies"
+        assert (docker_path / "requirements.txt").read_text(encoding="utf-8") == expected_requirements
+        if existing_project:
+            assert (docker_path / "other-1.0-py3-none-any.whl").read_text(encoding="utf-8") == "user wheel"
+
+
+def test_copy_templates_with_older_installed_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package_path = tmp_path / "package"
+    templates = package_path / "templates" / ".devcontainer"
+    templates.mkdir(parents=True)
+    for version, mtime in [("0.0.9", 1), ("0.0.10", 2)]:
+        wheel = templates / f"pwrforge-{version}-py3-none-any.whl"
+        wheel.write_text(version, encoding="utf-8")
+        os.utime(wheel, (mtime, mtime))
+
+    monkeypatch.setattr("pwrforge.commands.update.PWRFORGE_PKG_PATH", package_path)
+    monkeypatch.setattr("pwrforge.commands.update.__version__", "0.0.2")
+    project_path = tmp_path / "project"
+
+    copy_file_if_not_exists(project_path)
+
+    assert sorted(path.name for path in (project_path / ".devcontainer").glob("*.whl")) == [
+        "pwrforge-0.0.10-py3-none-any.whl"
+    ]
 
 
 def get_expected_files(target: List[pwrforgeTarget]) -> Set[str]:
