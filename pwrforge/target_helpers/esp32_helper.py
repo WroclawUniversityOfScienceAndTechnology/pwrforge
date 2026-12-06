@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from pwrforge.config import Config, Esp32Config
 from pwrforge.logger import get_logger
@@ -17,6 +17,80 @@ def create_esp32_config(chip: Optional[str]) -> Optional[Esp32Config]:
     if chip is None:
         return None
     return Esp32Config(chip=chip)
+
+
+def configure_esp32_project(config: Config) -> None:
+    """Select the TOML chip and partition table without requiring an installed ESP-IDF."""
+    project_path = config.project_root
+    esp32 = config.get_esp32_config()
+    chip = esp32.chip.lower()
+    sdkconfig = project_path / "sdkconfig"
+    target_changed = False
+    if sdkconfig.is_file():
+        previous_target = re.search(
+            r'^CONFIG_IDF_TARGET="([^"]+)"$', sdkconfig.read_text(encoding="utf-8"), re.MULTILINE
+        )
+        target_changed = previous_target is not None and previous_target.group(1) != chip
+        if target_changed:
+            backup = project_path / "sdkconfig.old"
+            sdkconfig.replace(backup)
+            logger.info("Saved the previous ESP-IDF configuration to %s", backup)
+
+    settings = {
+        "CONFIG_IDF_TARGET": f'"{chip}"',
+        "CONFIG_PARTITION_TABLE_SINGLE_APP": "n",
+        "CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE": "n",
+        "CONFIG_PARTITION_TABLE_TWO_OTA": "n",
+        "CONFIG_PARTITION_TABLE_TWO_OTA_LARGE": "n",
+        "CONFIG_PARTITION_TABLE_CUSTOM": "y",
+        "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions.csv"',
+        "CONFIG_PARTITION_TABLE_FILENAME": '"partitions.csv"',
+    }
+    _update_sdkconfig(project_path / "sdkconfig.defaults", settings, default_flash_size=True)
+    # Defaults alone do not override an existing sdkconfig's partition selection.
+    if sdkconfig.is_file() or target_changed:
+        _update_sdkconfig(sdkconfig, settings)
+    _reset_esp32_build_caches(project_path / "build", chip)
+
+    (config.source_dir_path / "fs").mkdir(parents=True, exist_ok=True)
+    (project_path / "version.txt").write_text(config.project.version, encoding="utf-8")
+    partition_header = "# ESP-IDF Partition Table\n# Name,   Type, SubType, Offset,  Size, Flags\n"
+    (project_path / "partitions.csv").write_text(
+        partition_header + "\n".join(esp32.partitions) + "\n\n", encoding="utf-8"
+    )
+
+
+def _update_sdkconfig(path: Path, settings: Dict[str, str], default_flash_size: bool = False) -> None:
+    original = path.read_text(encoding="utf-8") if path.is_file() else ""
+    lines = []
+    for line in original.splitlines():
+        option = re.match(r"(?:#\s*)?(CONFIG_\w+)(?:=|\s+is not set)", line)
+        if option is None or option.group(1) not in settings:
+            lines.append(line)
+    # The shipped OTA partition map exceeds ESP-IDF's 2 MB flash default.
+    if default_flash_size and not re.search(r"^CONFIG_ESPTOOLPY_FLASHSIZE(?:_\d+MB)?=", original, re.MULTILINE):
+        lines.append("CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y")
+    lines.extend(f"# {key} is not set" if value == "n" else f"{key}={value}" for key, value in settings.items())
+    content = "\n".join(lines) + "\n"
+    if content != original:
+        path.write_text(content, encoding="utf-8")
+
+
+def _reset_esp32_build_caches(build_path: Path, chip: str) -> None:
+    """Clear obsolete CMake configuration in every ESP-IDF build profile."""
+    for cache in list(build_path.rglob("CMakeCache.txt")):
+        if cache.is_symlink() or not cache.is_file():
+            continue
+        cached_target = re.search(r"^IDF_TARGET:[^=]+=(.+)$", cache.read_text(encoding="utf-8"), re.MULTILINE)
+        if cached_target is None or cached_target.group(1).strip() == chip:
+            continue
+        cache.unlink()
+        cmake_files = cache.parent / "CMakeFiles"
+        if cmake_files.is_symlink():
+            cmake_files.unlink()
+        elif cmake_files.is_dir():
+            shutil.rmtree(cmake_files)
+        logger.info("Reset ESP-IDF CMake cache in %s for target %s", cache.parent, chip)
 
 
 def gen_fs_esp32(config: Config) -> None:

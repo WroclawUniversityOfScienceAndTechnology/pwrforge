@@ -51,11 +51,19 @@ to update the environment with your credential.
 - docker-compose
 
 # ESP32 configure
-On the beginning of project is strongly recommended to configure the project using `idf.py menuconfig`
-In console please run `idf.py menuconfig` and configure at least fallowing options:
+Select the chip with `pwrforge new --target esp32 --chip esp32s3 <project_name>`.
+To change it later, edit `[esp32].chip` in `pwrforge.toml` and run `pwrforge update`.
+The next ESP-IDF build or `idf.py menuconfig` applies the selected chip automatically.
+Changing chips saves the previous `sdkconfig` as `sdkconfig.old` and resets obsolete ESP-IDF CMake caches.
+
+The custom partition table is selected automatically from `[esp32].partitions` through
+the generated `partitions.csv` and `sdkconfig.defaults`. Existing `sdkconfig` files are updated too.
+Other menuconfig settings are preserved while the chip is unchanged. Store reusable settings
+in `sdkconfig.defaults` to retain them across chip changes.
+
+Use `idf.py menuconfig` to configure board-specific options such as:
 - Bootloader config -> Bootloader Optimization Level ...  (O2 is recommended)
 - Serial Flasher Config -> Flash Size ... (e.g. For wroom is 4MB)
-- Partition Table -> Partition Table ... -> Custom Partition Table CSV
 
 ## Simulation with qemu
 To use qemu single image with all partition is needed. You can generated with following command:
@@ -108,11 +116,6 @@ Read partition with type 'data' and subtype 'spiffs' and save to file 'spiffs.bi
 
 Print the size of default boot partition:
 `parttool.py get_partition_info --partition-boot-default --info size`
-
-## Potential issues
-
-idf.py set-target esp32c3 - set up esp32 uC target example with esp32c3
-
 
 ## Debug
 

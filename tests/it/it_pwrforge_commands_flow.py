@@ -192,18 +192,18 @@ def setup_project(test_state: ActiveTestState) -> None:
     else:
         # Create new project
         result = test_state.runner.invoke(cli, ["new", test_state.proj_name, f"--target={test_state.target_id.value}"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
 
     os.chdir(test_state.proj_name)
     result = test_state.runner.invoke(cli, ["update"])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
 
 
 @pytest.fixture
 def setup_project_build_release(test_state: ActiveTestState, setup_project: None) -> None:
     """Build project which was set up using Release profile"""
     result = test_state.runner.invoke(cli, ["build", "--profile", "Release"])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
 
 
 @pytest.fixture
@@ -221,7 +221,7 @@ def setup_project_new_profile(test_state: ActiveTestState, setup_project: None) 
         new_profile_cxxflags,
     )
     result = test_state.runner.invoke(cli, ["update"])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
 
     return new_profile_name
 
@@ -270,7 +270,7 @@ class TestBinProjectFlow:
         format and compile_commands.json file contains correct cflags and cxxflags"""
         result = test_state.runner.invoke(cli, ["build", "--profile", "Debug"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         test_state.assert_build_result_files_paths(profile="Debug")
         test_state.assert_bin_file_format_is_correct(profile="Debug")
         test_state.assert_compile_commands(profile="Debug")
@@ -287,7 +287,7 @@ class TestBinProjectFlow:
         compile_commands.json file contains correct cflags and cxxflags"""
         result = test_state.runner.invoke(cli, ["build", "--profile", setup_project_new_profile])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         test_state.assert_build_result_files_paths(profile=setup_project_new_profile)
         test_state.assert_compile_commands(profile=setup_project_new_profile)
 
