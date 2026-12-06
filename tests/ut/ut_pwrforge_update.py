@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import List, Set
 
 import pytest
+import toml
 from pytest_subprocess import FakeProcess
 
 from pwrforge.commands.docker import get_docker_compose_command
@@ -122,7 +123,7 @@ def get_expected_files(target: List[pwrforgeTarget]) -> Set[str]:
         )
 
     if pwrforgeTarget.esp32 in target:
-        project_files.update({"version.txt", "partitions.csv"})
+        project_files.update({"version.txt", "partitions.csv", "sdkconfig.defaults"})
 
     if pwrforgeTarget.stm32 in target:
         project_files.update(
@@ -198,6 +199,32 @@ def test_update_multitarget_project_content(tmp_path: Path) -> None:
     all_files = get_all_files_recursively()
     expected_files = get_expected_files(targets)
     assert_files_match(all_files, expected_files)
+
+
+def test_update_esp32_applies_chip_and_partition_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    pwrforge_new(TEST_PROJECT_NAME, None, None, [pwrforgeTarget.esp32], False, False, ["esp32c3"])
+    project_path = tmp_path / TEST_PROJECT_NAME
+    config_path = project_path / PWRFORGE_DEFAULT_CONFIG_FILE
+
+    pwrforge_update(config_path)
+
+    assert 'CONFIG_IDF_TARGET="esp32c3"' in (project_path / "sdkconfig.defaults").read_text(encoding="utf-8")
+    (project_path / "sdkconfig").write_text('CONFIG_IDF_TARGET="esp32c3"\n', encoding="utf-8")
+    config = toml.load(config_path)
+    config["esp32"]["chip"] = "esp32s3"
+    config["esp32"]["partitions"] = ["factory,app,factory,0x10000,1M,"]
+    config_path.write_text(toml.dumps(config), encoding="utf-8")
+
+    pwrforge_update(config_path)
+
+    for filename in ["sdkconfig", "sdkconfig.defaults"]:
+        content = (project_path / filename).read_text(encoding="utf-8")
+        assert 'CONFIG_IDF_TARGET="esp32s3"' in content
+        assert "CONFIG_PARTITION_TABLE_CUSTOM=y" in content
+    assert (project_path / "sdkconfig.old").read_text(encoding="utf-8") == 'CONFIG_IDF_TARGET="esp32c3"\n'
+    assert "factory,app,factory,0x10000,1M," in (project_path / "partitions.csv").read_text(encoding="utf-8")
+    assert "toolchain-esp32s3.cmake" in (project_path / "config/conan/profiles/esp32_Debug").read_text(encoding="utf-8")
 
 
 def test_update_project_with_docker(tmp_path: Path, fp: FakeProcess) -> None:

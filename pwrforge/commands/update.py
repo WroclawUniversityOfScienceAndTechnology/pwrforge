@@ -20,6 +20,7 @@ from pwrforge.file_generators.tests_gen import generate_tests
 from pwrforge.file_generators.vscode_gen import generate_vscode
 from pwrforge.global_values import PWRFORGE_LOCK_FILE, PWRFORGE_PKG_PATH
 from pwrforge.logger import get_logger
+from pwrforge.target_helpers.esp32_helper import configure_esp32_project
 
 logger = get_logger()
 
@@ -112,15 +113,7 @@ def pwrforge_update(config_file_path: Path) -> None:
     generate_conanprofile(config)
 
     if project_config.is_esp32():
-        Path(config.source_dir_path, "fs").mkdir(parents=True, exist_ok=True)
-        with open(Path(project_path, "version.txt"), "w", encoding="utf-8") as out:
-            out.write(project_config.version)
-        with open(Path(project_path, "partitions.csv"), "w", encoding="utf-8") as out:
-            out.write("# ESP-IDF Partition Table\n# Name,   Type, SubType, Offset,  Size, Flags\n")
-            partitions = config.get_esp32_config().partitions
-            for line in partitions:
-                out.write(line + "\n")
-            out.write("\n")
+        configure_esp32_project(config)
 
     generate_cicd(config)
     generate_tests(config)

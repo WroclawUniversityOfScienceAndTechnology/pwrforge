@@ -108,11 +108,19 @@ pwrforge gen #Generate certificate and other artifacts for chosen targets
 
 {% if project.is_esp32() %}
 # ESP32 configure
-At the beginning of a project is strongly recommended to configure the project using `idf.py menuconfig`
-In the console please run `idf.py menuconfig` and configure at least the following options:
+`pwrforge new --target esp32 --chip esp32s3 <project_name>` selects the chip automatically.
+To change it later, edit `chip` in the `[esp32]` section of `pwrforge.toml` and run `pwrforge update`.
+The next ESP-IDF build or `idf.py menuconfig` uses that chip without a manual `idf.py set-target` command.
+When changing chips, the previous `sdkconfig` is saved as `sdkconfig.old` and obsolete ESP-IDF CMake caches are reset.
+
+The custom partition table is selected automatically from `[esp32].partitions` via the generated `partitions.csv`
+and `sdkconfig.defaults`. Existing `sdkconfig` files are updated to use this table too.
+Other menuconfig settings are preserved when the chip is unchanged. Put reusable settings in `sdkconfig.defaults`
+to retain them when switching chips.
+
+Use `idf.py menuconfig` to configure board-specific options such as:
 - Bootloader config -> Bootloader Optimization Level ...  (O2 is recommended)
 - Serial Flasher Config -> Flash Size ... (e.g. for wroom is 4MB)
-- Partition Table -> Partition Table ... -> Custom Partition Table CSV
 
 
 # Recomended source code directory structure
@@ -208,11 +216,6 @@ Read partition with type 'data' and subtype 'spiffs' and save to file 'spiffs.bi
 
 Print the size of the default boot partition:
 `parttool.py get_partition_info --partition-boot-default --info size`
-
-## Potential issues
-
-idf.py set-target esp32c3 - set up esp32 uC target example with esp32c3
-
 
 ## Debug
 
